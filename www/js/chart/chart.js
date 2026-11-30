@@ -25,6 +25,8 @@ export class Chart {
     this.opts = { chartType: 'candles', showVolume: false, grid: true, tzMin: 0, magnet: true, showLastPrice: true, logMain: false };
     this.bars = null; this.n = 0; this.sym = { digits: 2, point: 0.01, name: '' }; this.tfMs = 60000; this.tfLabel = '1m';
     this.spacing = 6; this.endIdx = 0;
+    // follow mode (visual testing): keep the newest bar in view as bars arrive, keeping the user's zoom
+    this.followMode = false; this.follow = false;
     this.panes = [{ id: 'main', ratio: 3, auto: true, vmin: 0, vmax: 1 }];
     this.indicators = [];
     this.overlays = []; // {pane:'main'|id, draw(ch, ctx, pane, bars)}
@@ -54,15 +56,31 @@ export class Chart {
   setBars(bars, keepView = false, partial = false) {
     const prevN = this.n;
     const wasAtEnd = this.n && this.endIdx >= this.n - 1 - 0.5;
+    const gap = this.endIdx - (prevN - 1); // bars of empty space right of the newest bar
     this.bars = bars; this.n = bars ? bars.length : 0; this.partial = partial;
     this._ha = null;
     if (!keepView || !prevN) {
-      this.endIdx = this.n - 1 + Math.max(3, Math.round(40 / this.spacing));
+      this.endIdx = this.n - 1 + this.defaultGap();
+      if (!keepView) { this.cross = null; this.crossLocked = false; }
+    } else if (this.followMode && this.follow && !this.ptrs.size) {
+      // keep the same right margin (pixels) the user sees, whatever the zoom
+      this.endIdx = this.n - 1 + (gap >= 0.5 && gap * this.spacing <= this.W * 0.6 ? gap : this.defaultGap());
     } else if (wasAtEnd && this.n > prevN) {
       this.endIdx += this.n - prevN;
     }
     this.clampView();
     this.invalidate();
+  }
+  defaultGap() { return Math.max(3, Math.round(40 / this.spacing)); }
+  setFollow(on) {
+    if (this.follow === !!on) return;
+    this.follow = !!on;
+    if (this.cb.onFollow) this.cb.onFollow(this.follow);
+  }
+  /** after the user moved the view: following stops when the newest bar is off screen and resumes at the end */
+  checkFollow() {
+    if (!this.followMode) return;
+    this.setFollow(this.endIdx >= this.n - 1 - 0.5);
   }
 
   setIndicators(list) {
@@ -84,7 +102,7 @@ export class Chart {
   setTool(t) { this.tool = t; this.pending = null; if (t) this.select(null); this.invalidate(); }
   select(d) { this.selected = d; if (this.cb.onSelectDrawing) this.cb.onSelectDrawing(d); this.invalidate(); }
 
-  scrollToEnd() { this.endIdx = this.n - 1 + Math.max(3, Math.round(40 / this.spacing)); this.clampView(); this.invalidate(); }
+  scrollToEnd() { this.endIdx = this.n - 1 + this.defaultGap(); this.clampView(); this.invalidate(); if (this.followMode) this.setFollow(true); }
   scrollToTime(t) { const i = this.indexOfTime(t); this.endIdx = i + this.W / this.spacing / 2; this.clampView(); this.invalidate(); }
 
   clampView() {
@@ -607,7 +625,7 @@ export class Chart {
     this.ptrs = new Map();
     const pos = (e) => { const r = this.ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     el.addEventListener('pointerdown', (e) => {
-      el.setPointerCapture(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (er) { /* pointer already gone */ }
       const [x, y] = pos(e);
       this.ptrs.set(e.pointerId, { x, y, x0: x, y0: y });
       if (this.ptrs.size === 2) { this.startPinch(); return; }
@@ -625,7 +643,9 @@ export class Chart {
       const p = this.ptrs.get(e.pointerId);
       this.ptrs.delete(e.pointerId);
       if (this.pinch) { if (this.ptrs.size < 2) this.pinch = null; this.drag = null; return; }
+      const wasPan = this.drag && this.drag.type === 'pan' && this.downAt && this.downAt.moved && !this.crossLocked;
       if (p) this.onUp(p.x, p.y, e);
+      if (wasPan) this.checkFollow();
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
@@ -633,13 +653,14 @@ export class Chart {
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
       const [x] = pos(e);
-      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.endIdx += (e.deltaX || e.deltaY) / this.spacing; this.clampView(); this.invalidate(); return; }
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.endIdx += (e.deltaX || e.deltaY) / this.spacing; this.clampView(); this.invalidate(); this.checkFollow(); return; }
       this.zoomAt(x, Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
     el.addEventListener('dblclick', (e) => { const [x, y] = pos(e); if (x > this.W) { const p = this.paneAt(y); p.auto = true; this.invalidate(); } });
   }
 
   zoomAt(x, f) {
+    if (this.followMode && this.follow) x = Math.min(this.W, this.xOf(this.n - 1)); // zoom around the newest bar
     const anchor = this.idxAt(x);
     this.spacing = Math.max(0.8, Math.min(80, this.spacing * f));
     this.endIdx = anchor + (this.W - this.spacing / 2 - x) / this.spacing;
@@ -894,8 +915,10 @@ export class Chart {
     const g = this.pinch;
     const d = Math.abs(a.x - b.x) || 1;
     const mid = (a.x + b.x) / 2;
+    const gapPx = (this.endIdx - (this.n - 1)) * this.spacing;
     this.spacing = Math.max(0.8, Math.min(80, g.sp0 * d / g.d0));
-    this.endIdx = g.anchor + (this.W - this.spacing / 2 - mid) / this.spacing;
+    if (this.followMode && this.follow) this.endIdx = this.n - 1 + Math.max(this.defaultGap(), gapPx / this.spacing);
+    else this.endIdx = g.anchor + (this.W - this.spacing / 2 - mid) / this.spacing;
     this.clampView();
     this.invalidate();
   }

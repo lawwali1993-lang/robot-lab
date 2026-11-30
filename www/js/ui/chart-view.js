@@ -47,6 +47,7 @@ export class ChartView {
       onDrawingCreated: () => { this.saveDrawings(); this.setRailTool(null); },
       onDrawingChanged: () => this.saveDrawings(),
       onLegend: (act, ind) => this.legendAction(act, ind),
+      onFollow: (on) => this.updateFollowBtn(on),
     });
     this.chart.setTheme('dark');
     this.chart.theme = { ...this.chart.theme, bg: '#07090d', bg2: '#121824', grid: 'rgba(40,50,68,0.45)', text: '#c7cedb', text2: '#6f7a90', axisBg: '#07090d', border: '#1f2838', up: '#23d18b', down: '#ff5d6c', wickUp: '#23d18b', wickDown: '#ff5d6c', cross: '#8a94a8', crossLabel: '#2a3446', line: '#f5c542', selection: '#f5c542' };
@@ -324,6 +325,7 @@ export class ChartView {
     this.trades.set([]); this.objs.set([]);
     const first = await a.runner.visualStart(cfg, dataset);
     this.vis = { cfg, speed: 3, playing: true, deals: [], k: -1, lastK: -1, done: false, stepBusy: false };
+    this.chart.followMode = true; this.chart.follow = true;
     this.buildVisBar();
     // show indicators used by the EA (built-in ones) on the chart
     this.visIndicators(first.handles || []);
@@ -349,11 +351,25 @@ export class ChartView {
     this.vStats = h('div', { class: 'vstats' });
     this.vPlay = h('button', { class: 'ib', html: ic('pause'), onclick: () => { this.vis.playing = !this.vis.playing; this.vPlay.innerHTML = ic(this.vis.playing ? 'pause' : 'play'); if (this.vis.playing) this.loop(); } });
     const speed = h('input', { type: 'range', min: 1, max: 10, value: this.vis.speed, oninput: (e) => { this.vis.speed = +e.target.value; } });
+    // follow the newest candle (on by default; dragging back in time pauses it, this button resumes)
+    this.vFollow = h('button', { class: 'ib vfollow', title: 'تتبع الشموع', html: ic('target'), onclick: () => {
+      if (this.chart.follow) this.chart.setFollow(false); else this.chart.scrollToEnd();
+      haptic(8);
+    } });
     v.append(this.vStats, h('div', { class: 'row' },
       h('button', { class: 'ib', html: ic('stop'), onclick: () => this.stopVisual() }),
       this.vPlay,
       h('button', { class: 'ib', html: ic('step'), onclick: () => this.stepVisual(1) }),
+      this.vFollow,
       h('span', { class: 'dim', style: { fontSize: '11px' } }, 'السرعة'), speed));
+    this.updateFollowBtn(this.chart.follow);
+    // keep the newest candles and the time axis above the control bar
+    requestAnimationFrame(() => { if (this.vis) this.chartEl.style.bottom = (v.offsetHeight + 14) + 'px'; });
+  }
+  updateFollowBtn(on) {
+    if (!this.vFollow) return;
+    this.vFollow.classList.toggle('on', !!on);
+    if (!on && this.vis) toast('توقف التتبع — اضغط زر التتبع للعودة لآخر شمعة', 1800);
   }
   async stepVisual(nbars) {
     if (!this.vis || this.vis.stepBusy || this.vis.done) return;
@@ -386,6 +402,11 @@ export class ChartView {
       if (V.lastK < 0) this.chart.scrollToEnd();
       V.lastK = k;
     }
+    if (m.bar) {
+      const spec = this.app.specOf(this.st.symbol);
+      this.symBtn.lastChild.textContent = m.bar.c.toFixed(spec.digits);
+      this.symBtn.lastChild.className = m.bar.c >= m.bar.o ? 'up' : 'dn';
+    }
     if (m.deals && m.deals.length) { V.deals.push(...m.deals); this.trades.set(tradesFromDeals(V.deals)); }
     if (m.objects) this.objs.set(m.objects);
     const sn = m.snap;
@@ -417,6 +438,9 @@ export class ChartView {
   }
   endVisualUI() {
     this.vis = null;
+    this.vFollow = null;
+    this.chart.followMode = false; this.chart.follow = false;
+    this.chartEl.style.bottom = '';
     this.app.setRunning(false);
     this.visBar.classList.add('hidden');
     this.comment.textContent = '';
