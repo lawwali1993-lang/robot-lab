@@ -1,0 +1,78 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md']
+  workflow_run:
+    workflows: ['Update market data']
+    types: [completed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Tests (compiler, MT5 engine, indicators, samples)
+        run: node tests/run-all.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.RL_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RL_KEYSTORE_PASS }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ks"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks/robotlab.jks"
+            echo "RL_KEYSTORE_PASS=${KS_PASS:-robotlab2026}" >> "$GITHUB_ENV"
+            echo "using the permanent signing key from secrets"
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ks/robotlab.jks" -storepass robotlab2026 -keypass robotlab2026 -alias robotlab -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Robot Lab, O=Ali, C=IQ"
+            echo "::warning::RL_KEYSTORE_B64 secret not set - APK signed with a temporary key (updates will need a reinstall)"
+          fi
+          echo "RL_KEYSTORE_FILE=$RUNNER_TEMP/ks/robotlab.jks" >> "$GITHUB_ENV"
+      - name: Build release APK
+        env:
+          BUILD_ID: ${{ github.run_number }} (${{ github.sha }})
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/RobotLab-v1.0.${{ github.run_number }}.apk
+          ls -la out
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: مختبر الروبوتات v1.0.${{ github.run_number }}
+          files: out/*.apk
+          body: 'APK مبني تلقائياً مع بيانات الذهب المحدثة. حمّل الملف وثبّته على أندرويد.'
+      - name: Push APK branch
+        run: |
+          cd out
+          git init -q
+          git config user.name "robotlab-build-bot"; git config user.email "robotlab-build-bot@users.noreply.github.com"
+          git checkout -q -b apk
+          git add *.apk
+          git commit -q -m "APK v1.0.${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk
