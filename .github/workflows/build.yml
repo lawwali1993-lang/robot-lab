@@ -21,15 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
       - name: Tests (compiler, MT5 engine, indicators, samples)
         run: node tests/run-all.mjs
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -38,19 +38,24 @@ jobs:
           gradle-version: '8.11.1'
       - name: Signing key
         env:
-          KS_B64: ${{ secrets.RL_KEYSTORE_B64 }}
-          KS_PASS: ${{ secrets.RL_KEYSTORE_PASS }}
+          RL_SIGNING: ${{ secrets.RL_SIGNING }}
         run: |
           mkdir -p "$RUNNER_TEMP/ks"
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks/robotlab.jks"
-            echo "RL_KEYSTORE_PASS=${KS_PASS:-robotlab2026}" >> "$GITHUB_ENV"
-            echo "using the permanent signing key from secrets"
+          KS="$RUNNER_TEMP/ks/robotlab.jks"
+          if [ -n "$RL_SIGNING" ]; then
+            # secret format: <password>|<base64 of robotlab.jks>
+            PW="${RL_SIGNING%%|*}"
+            printf '%s' "${RL_SIGNING#*|}" | tr -d ' \r\n' | base64 -d > "$KS"
+            echo "::add-mask::$PW"
+            echo "using the permanent signing key"
           else
-            keytool -genkeypair -keystore "$RUNNER_TEMP/ks/robotlab.jks" -storepass robotlab2026 -keypass robotlab2026 -alias robotlab -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Robot Lab, O=Ali, C=IQ"
-            echo "::warning::RL_KEYSTORE_B64 secret not set - APK signed with a temporary key (updates will need a reinstall)"
+            PW="temp$(date +%s)"
+            keytool -genkeypair -keystore "$KS" -storepass "$PW" -keypass "$PW" -alias robotlab -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Robot Lab, O=Ali, C=IQ"
+            echo "::warning::RL_SIGNING secret not set - APK signed with a temporary key (updates will need a reinstall)"
           fi
-          echo "RL_KEYSTORE_FILE=$RUNNER_TEMP/ks/robotlab.jks" >> "$GITHUB_ENV"
+          keytool -list -keystore "$KS" -storepass "$PW" | grep -i "SHA-256" || { echo "::error::signing key could not be read (check the RL_SIGNING secret)"; exit 1; }
+          echo "RL_KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+          echo "RL_KEYSTORE_PASS=$PW" >> "$GITHUB_ENV"
       - name: Build release APK
         env:
           BUILD_ID: ${{ github.run_number }} (${{ github.sha }})

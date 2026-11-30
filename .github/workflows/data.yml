@@ -32,8 +32,8 @@ jobs:
     outputs:
       months: ${{ steps.p.outputs.months }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
       - run: npm i lzma@2.3.2 --no-save --no-package-lock
@@ -51,8 +51,8 @@ jobs:
       matrix:
         month: ${{ fromJSON(needs.plan.outputs.months) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
       - run: npm i lzma@2.3.2 --no-save --no-package-lock
@@ -74,10 +74,10 @@ jobs:
     if: always() && needs.plan.outputs.months != '[]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
       - run: npm i lzma@2.3.2 --no-save --no-package-lock

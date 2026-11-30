@@ -15,11 +15,12 @@ android {
         versionCode runNo
         versionName "1.0." + runNo
     }
-    // Signing key is never committed: CI writes it from a repository secret (RL_KEYSTORE_B64),
-    // a local build may put it in android/keystore/robotlab.jks; otherwise the debug key is used.
+    // The signing key is never committed: CI writes it from the repository secret RL_SIGNING
+    // ("<password>|<base64 keystore>"); a local build may set RL_KEYSTORE_FILE/RL_KEYSTORE_PASS
+    // or put the key in android/keystore/robotlab.jks; otherwise the debug key is used.
     def ksPath = System.getenv('RL_KEYSTORE_FILE') ?: rootProject.file('keystore/robotlab.jks').path
     def ksFile = file(ksPath)
-    def ksPass = System.getenv('RL_KEYSTORE_PASS') ?: 'robotlab2026'
+    def ksPass = System.getenv('RL_KEYSTORE_PASS') ?: ''
     def ksAlias = System.getenv('RL_KEY_ALIAS') ?: 'robotlab'
     signingConfigs {
         if (ksFile.exists()) {
