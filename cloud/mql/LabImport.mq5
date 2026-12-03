@@ -9,6 +9,10 @@ input bool   InpQuit   = true;
 
 void Log(string s){ Print(s); int h=FileOpen("lab_import.log",FILE_WRITE|FILE_READ|FILE_TXT|FILE_ANSI); if(h!=INVALID_HANDLE){ FileSeek(h,0,SEEK_END); FileWriteString(h,s+"\r\n"); FileClose(h);} }
 
+void SI(string s,ENUM_SYMBOL_INFO_INTEGER p,long v){ ResetLastError(); if(!CustomSymbolSetInteger(s,p,v)) Log("set "+EnumToString(p)+" failed "+(string)GetLastError()); }
+void SD(string s,ENUM_SYMBOL_INFO_DOUBLE p,double v){ ResetLastError(); if(!CustomSymbolSetDouble(s,p,v)) Log("set "+EnumToString(p)+" failed "+(string)GetLastError()); }
+void SS(string s,ENUM_SYMBOL_INFO_STRING p,string v){ ResetLastError(); if(!CustomSymbolSetString(s,p,v)) Log("set "+EnumToString(p)+" failed "+(string)GetLastError()); }
+
 void OnStart()
 {
    Log("LabImport start, build "+(string)TerminalInfoInteger(TERMINAL_BUILD));
@@ -44,35 +48,35 @@ void OnStart()
       }
       FileClose(hs);
    }
-   CustomSymbolSetInteger(sym,SYMBOL_DIGITS,digits);
-   CustomSymbolSetDouble(sym,SYMBOL_POINT,point);
-   CustomSymbolSetDouble(sym,SYMBOL_TRADE_TICK_SIZE,point);
-   CustomSymbolSetDouble(sym,SYMBOL_TRADE_CONTRACT_SIZE,contract);
-   CustomSymbolSetDouble(sym,SYMBOL_TRADE_TICK_VALUE,point*contract);
-   CustomSymbolSetDouble(sym,SYMBOL_TRADE_TICK_VALUE_PROFIT,point*contract);
-   CustomSymbolSetDouble(sym,SYMBOL_TRADE_TICK_VALUE_LOSS,point*contract);
-   CustomSymbolSetInteger(sym,SYMBOL_TRADE_CALC_MODE,SYMBOL_CALC_MODE_CFDLEVERAGE);
-   CustomSymbolSetString(sym,SYMBOL_CURRENCY_BASE,"XAU");
-   CustomSymbolSetString(sym,SYMBOL_CURRENCY_PROFIT,"USD");
-   CustomSymbolSetString(sym,SYMBOL_CURRENCY_MARGIN,"USD");
-   CustomSymbolSetDouble(sym,SYMBOL_VOLUME_MIN,vmin);
-   CustomSymbolSetDouble(sym,SYMBOL_VOLUME_MAX,vmax);
-   CustomSymbolSetDouble(sym,SYMBOL_VOLUME_STEP,vstep);
-   CustomSymbolSetInteger(sym,SYMBOL_SPREAD_FLOAT,false);
-   CustomSymbolSetInteger(sym,SYMBOL_SPREAD,spread);
-   CustomSymbolSetInteger(sym,SYMBOL_TRADE_STOPS_LEVEL,stops);
-   CustomSymbolSetInteger(sym,SYMBOL_TRADE_FREEZE_LEVEL,0);
-   CustomSymbolSetInteger(sym,SYMBOL_TRADE_MODE,SYMBOL_TRADE_MODE_FULL);
-   CustomSymbolSetInteger(sym,SYMBOL_TRADE_EXEMODE,SYMBOL_TRADE_EXECUTION_MARKET);
-   CustomSymbolSetInteger(sym,SYMBOL_FILLING_MODE,SYMBOL_FILLING_FOK|SYMBOL_FILLING_IOC);
-   CustomSymbolSetInteger(sym,SYMBOL_ORDER_MODE,127);
-   CustomSymbolSetInteger(sym,SYMBOL_EXPIRATION_MODE,15);
-   CustomSymbolSetInteger(sym,SYMBOL_SWAP_MODE,(swapL!=0||swapS!=0)?SYMBOL_SWAP_MODE_POINTS:SYMBOL_SWAP_MODE_DISABLED);
-   CustomSymbolSetDouble(sym,SYMBOL_SWAP_LONG,swapL);
-   CustomSymbolSetDouble(sym,SYMBOL_SWAP_SHORT,swapS);
-   CustomSymbolSetInteger(sym,SYMBOL_SWAP_ROLLOVER3DAYS,WEDNESDAY);
-   CustomSymbolSetDouble(sym,SYMBOL_MARGIN_INITIAL,0);
-   CustomSymbolSetDouble(sym,SYMBOL_MARGIN_HEDGED,hedged*contract);
+   SI(sym,SYMBOL_DIGITS,digits);
+   SD(sym,SYMBOL_POINT,point);
+   SD(sym,SYMBOL_TRADE_TICK_SIZE,point);
+   SD(sym,SYMBOL_TRADE_CONTRACT_SIZE,contract);
+   SD(sym,SYMBOL_TRADE_TICK_VALUE,point*contract);
+   SD(sym,SYMBOL_TRADE_TICK_VALUE_PROFIT,point*contract);
+   SD(sym,SYMBOL_TRADE_TICK_VALUE_LOSS,point*contract);
+   SI(sym,SYMBOL_TRADE_CALC_MODE,SYMBOL_CALC_MODE_CFDLEVERAGE);
+   SS(sym,SYMBOL_CURRENCY_BASE,"XAU");
+   SS(sym,SYMBOL_CURRENCY_PROFIT,"USD");
+   SS(sym,SYMBOL_CURRENCY_MARGIN,"USD");
+   SD(sym,SYMBOL_VOLUME_MIN,vmin);
+   SD(sym,SYMBOL_VOLUME_MAX,vmax);
+   SD(sym,SYMBOL_VOLUME_STEP,vstep);
+   SI(sym,SYMBOL_SPREAD_FLOAT,false);
+   SI(sym,SYMBOL_SPREAD,spread);
+   SI(sym,SYMBOL_TRADE_STOPS_LEVEL,stops);
+   SI(sym,SYMBOL_TRADE_FREEZE_LEVEL,0);
+   SI(sym,SYMBOL_TRADE_MODE,SYMBOL_TRADE_MODE_FULL);
+   SI(sym,SYMBOL_TRADE_EXEMODE,SYMBOL_TRADE_EXECUTION_MARKET);
+   SI(sym,SYMBOL_FILLING_MODE,SYMBOL_FILLING_FOK|SYMBOL_FILLING_IOC);
+   SI(sym,SYMBOL_ORDER_MODE,127);
+   SI(sym,SYMBOL_EXPIRATION_MODE,15);
+   SI(sym,SYMBOL_SWAP_MODE,(swapL!=0||swapS!=0)?SYMBOL_SWAP_MODE_POINTS:SYMBOL_SWAP_MODE_DISABLED);
+   SD(sym,SYMBOL_SWAP_LONG,swapL);
+   SD(sym,SYMBOL_SWAP_SHORT,swapS);
+   SI(sym,SYMBOL_SWAP_ROLLOVER3DAYS,WEDNESDAY);
+   SD(sym,SYMBOL_MARGIN_INITIAL,0);
+   SD(sym,SYMBOL_MARGIN_HEDGED,hedged*contract);
    for(int d=0; d<7; d++)
    {
       CustomSymbolSetSessionQuote(sym,(ENUM_DAY_OF_WEEK)d,0,0,86400);
@@ -90,6 +94,7 @@ void OnStart()
       r[i].tick_volume=FileReadLong(hr); r[i].spread=FileReadInteger(hr,INT_VALUE); r[i].real_volume=0;
    }
    FileClose(hr);
+   ResetLastError();
    int done=CustomRatesUpdate(sym,r);
    Log(StringFormat("symbol %s: %d bars read, %d stored, first %s last %s, err %d",sym,n,done,TimeToString(r[0].time),TimeToString(r[n-1].time),GetLastError()));
    SymbolSelect(sym,true);

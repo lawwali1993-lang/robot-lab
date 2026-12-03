@@ -65,40 +65,43 @@ jobs:
             $ok = $t.WaitForExit($secs * 1000)
             Shot $name
             if (-not $ok) { Stop-Process -Id $t.Id -Force; "timeout" } else { "exited after $((Get-Date) - $t0)" }
-            Get-Content D:\mt5\logs\*.log -Encoding Unicode | Select-Object -Last 25
-            Get-Content D:\mt5\Tester\logs\*.log -Encoding Unicode -ErrorAction SilentlyContinue | Select-Object -Last 25
-            Get-ChildItem D:\mt5\Tester -Directory -ErrorAction SilentlyContinue | ForEach-Object { Get-Content "$($_.FullName)\logs\*.log" -Encoding Unicode -ErrorAction SilentlyContinue | Select-Object -Last 40 }
+            Get-Content D:\mt5\logs\*.log -Encoding Unicode | Select-Object -Last 14
+            Get-Content D:\mt5\Tester\logs\*.log -Encoding Unicode -ErrorAction SilentlyContinue | Select-Object -Last 12
+            Get-ChildItem D:\mt5\Tester -Directory -Filter 'Agent*' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content "$($_.FullName)\logs\*.log" -Encoding Unicode -ErrorAction SilentlyContinue | Select-Object -Last 30 }
             Get-Content D:\mt5\MQL5\Files\lab_import.log -ErrorAction SilentlyContinue
           }
-          Run 'import' @"
-          [Common]
-          Login=10000001
-          Password=Lab12345
-          Server=MetaQuotes-Demo
-          [StartUp]
-          Script=Lab\LabImport
-          Symbol=EURUSD
-          Period=H1
-          "@ 120
-          Run 'test_custom' @"
-          [Common]
-          Login=10000001
-          Password=Lab12345
-          Server=MetaQuotes-Demo
-          [Tester]
-          Expert=Lab\MA_Cross.ex5
-          Symbol=XAUUSD
-          Period=M15
-          Model=1
-          FromDate=2025.06.01
-          ToDate=2025.07.01
-          Deposit=10000
-          Currency=USD
-          Leverage=1:2000
-          Report=probe_custom.xml
-          ReplaceReport=1
-          ShutdownTerminal=1
-          "@ 300
+          foreach ($v in @(@{n='a'; srv='MetaQuotes-Demo'; sym='XAUUSD.lab'; model=1}, @{n='b'; srv='RobotLab-Offline'; sym='XAUUSD'; model=0})) {
+            Remove-Item D:\mt5\MQL5\Files\lab_import.log -ErrorAction SilentlyContinue
+            Run "import_$($v.n)" @"
+            [Common]
+            Login=10000001
+            Password=Lab12345
+            Server=$($v.srv)
+            [StartUp]
+            Script=Lab\LabImport
+            Symbol=EURUSD
+            Period=H1
+            "@ 120
+            Run "test_$($v.n)" @"
+            [Common]
+            Login=10000001
+            Password=Lab12345
+            Server=$($v.srv)
+            [Tester]
+            Expert=Lab\MA_Cross.ex5
+            Symbol=$($v.sym)
+            Period=M15
+            Model=$($v.model)
+            FromDate=2025.06.01
+            ToDate=2025.07.01
+            Deposit=10000
+            Currency=USD
+            Leverage=1:2000
+            Report=probe_$($v.n).xml
+            ReplaceReport=1
+            ShutdownTerminal=1
+            "@ 300
+          }
           Get-ChildItem D:\mt5 -Recurse -Include probe_* | Format-Table FullName, Length -AutoSize | Out-String -Width 300
       - name: Publish probe output
         if: always()
