@@ -8,63 +8,83 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - name: Install MetaTrader 5
+      - uses: actions/setup-node@v5
+        with: { node-version: 20 }
+      - name: Install MetaTrader 5 (portable) and compile
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $t0 = Get-Date
           Invoke-WebRequest -Uri https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -OutFile mt5setup.exe
-          "setup size: " + (Get-Item mt5setup.exe).Length
-          $p = Start-Process .\mt5setup.exe -ArgumentList '/auto' -PassThru
-          $p.WaitForExit(600000) | Out-Null
-          "setup exited: $($p.HasExited) code $($p.ExitCode) after $((Get-Date) - $t0)"
-          Start-Sleep 15
-          Get-Process | Where-Object { $_.Name -match 'terminal|metaeditor|mt5' } | Format-Table Name, Id, Path -AutoSize | Out-String -Width 300
-          Get-ChildItem 'C:\Program Files\MetaTrader 5' | Format-Table Name, Length -AutoSize | Out-String -Width 300
-      - name: Screenshot after install
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          New-Item -ItemType Directory -Force out | Out-Null
-          $bmp.Save("out\after-install.png"); "screen $($b.Width)x$($b.Height)"
-      - name: Portable copy + compile sample EA
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          Get-Process | Where-Object { $_.Name -match 'terminal64|metaeditor64' } | Stop-Process -Force
-          Start-Sleep 3
+          $p = Start-Process .\mt5setup.exe -ArgumentList '/auto' -PassThru; $p.WaitForExit(600000) | Out-Null
+          Start-Sleep 10
+          Get-Process | Where-Object { $_.Name -match 'terminal64|metaeditor64' } | Stop-Process -Force; Start-Sleep 3
           Copy-Item 'C:\Program Files\MetaTrader 5' D:\mt5 -Recurse
-          # first start populates MQL5 (standard library, includes)
           "[Common]`r`nNewsEnable=0" | Set-Content D:\mt5\first.ini -Encoding Unicode
           $f = Start-Process D:\mt5\terminal64.exe -ArgumentList '/portable','/config:D:\mt5\first.ini' -PassThru
           for ($i=0; $i -lt 60; $i++) { if (Test-Path D:\mt5\MQL5\Include\Trade\Trade.mqh) { break }; Start-Sleep 1 }
-          Start-Sleep 8
-          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("out\first-start.png")
+          Start-Sleep 5
+          # --- MCP probe while the terminal runs
+          foreach ($path in @('/', '/mcp', '/sse')) {
+            try {
+              $body = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:22346$path" -Method Post -Body $body -ContentType 'application/json' -Headers @{Accept='application/json, text/event-stream'} -TimeoutSec 5
+              "MCP $path -> $($r.StatusCode) $($r.Headers['Mcp-Session-Id']) $($r.Content.Substring(0,[Math]::Min(600,$r.Content.Length)))"
+              $sid = $r.Headers['Mcp-Session-Id']
+              if ($sid) {
+                $h = @{Accept='application/json, text/event-stream'; 'Mcp-Session-Id'="$sid"}
+                Invoke-WebRequest -Uri "http://127.0.0.1:22346$path" -Method Post -Body '{"jsonrpc":"2.0","method":"notifications/initialized"}' -ContentType 'application/json' -Headers $h -TimeoutSec 5 | Out-Null
+                $t = Invoke-WebRequest -Uri "http://127.0.0.1:22346$path" -Method Post -Body '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' -ContentType 'application/json' -Headers $h -TimeoutSec 5
+                "TOOLS: $($t.Content)"
+              }
+            } catch { "MCP $path error: $($_.Exception.Message)" }
+          }
           Stop-Process -Id $f.Id -Force; Start-Sleep 3
-          "Trade.mqh: $(Test-Path D:\mt5\MQL5\Include\Trade\Trade.mqh)"
-          Get-ChildItem D:\mt5\Bases -Recurse -ErrorAction SilentlyContinue | Select-Object -First 60 | Format-Table FullName, Length -AutoSize | Out-String -Width 300
-          Get-ChildItem D:\mt5\Config -ErrorAction SilentlyContinue | Format-Table Name, Length -AutoSize | Out-String -Width 300
-          New-Item -ItemType Directory -Force D:\mt5\MQL5\Experts\Lab | Out-Null
+          New-Item -ItemType Directory -Force D:\mt5\MQL5\Experts\Lab, D:\mt5\MQL5\Scripts\Lab | Out-Null
           Copy-Item tests\crosscheck\ma_cross.mq5 D:\mt5\MQL5\Experts\Lab\MA_Cross.mq5
-          $c = Start-Process D:\mt5\metaeditor64.exe -ArgumentList '/portable','/compile:"D:\mt5\MQL5\Experts\Lab\MA_Cross.mq5"','/log:"D:\mt5\compile.log"' -PassThru -Wait
-          "metaeditor exit $($c.ExitCode)"
-          Get-Content D:\mt5\compile.log -Encoding Unicode -ErrorAction SilentlyContinue
-          Get-ChildItem D:\mt5\MQL5\Experts\Lab
-      - name: Tester run without login
+          Copy-Item cloud\mql\LabImport.mq5 D:\mt5\MQL5\Scripts\Lab\LabImport.mq5
+          foreach ($src in @('D:\mt5\MQL5\Experts\Lab\MA_Cross.mq5','D:\mt5\MQL5\Scripts\Lab\LabImport.mq5')) {
+            $c = Start-Process D:\mt5\metaeditor64.exe -ArgumentList '/portable',"/compile:`"$src`"",'/log:"D:\mt5\compile.log"' -PassThru -Wait
+            Get-Content D:\mt5\compile.log -Encoding Unicode | Select-String 'error|Result'
+          }
+          node tools/export-mt5.mjs data/XAUUSD_M1.btxd D:\mt5\MQL5\Files\lab_rates.bin 20 2025-01-01 2025-07-02
+      - name: Runs
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          @"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          function Shot($name) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("out\$name.png") }
+          function Run($name, $ini, $secs) {
+            "######## $name"
+            $ini -replace '(?m)^\s+','' | Set-Content "D:\mt5\$name.ini" -Encoding Unicode
+            $t0 = Get-Date
+            $t = Start-Process D:\mt5\terminal64.exe -ArgumentList '/portable',"/config:D:\mt5\$name.ini" -PassThru
+            $ok = $t.WaitForExit($secs * 1000)
+            Shot $name
+            if (-not $ok) { Stop-Process -Id $t.Id -Force; "timeout" } else { "exited after $((Get-Date) - $t0)" }
+            Get-Content D:\mt5\logs\*.log -Encoding Unicode | Select-Object -Last 25
+            Get-Content D:\mt5\Tester\logs\*.log -Encoding Unicode -ErrorAction SilentlyContinue | Select-Object -Last 25
+            Get-ChildItem D:\mt5\Tester -Directory -ErrorAction SilentlyContinue | ForEach-Object { Get-Content "$($_.FullName)\logs\*.log" -Encoding Unicode -ErrorAction SilentlyContinue | Select-Object -Last 40 }
+            Get-Content D:\mt5\MQL5\Files\lab_import.log -ErrorAction SilentlyContinue
+          }
+          Run 'import' @"
+          [Common]
+          Login=10000001
+          Password=Lab12345
+          Server=MetaQuotes-Demo
+          [StartUp]
+          Script=Lab\LabImport
+          Symbol=EURUSD
+          Period=H1
+          "@ 120
+          Run 'test_custom' @"
+          [Common]
+          Login=10000001
+          Password=Lab12345
+          Server=MetaQuotes-Demo
           [Tester]
           Expert=Lab\MA_Cross.ex5
           Symbol=XAUUSD
@@ -75,26 +95,15 @@ jobs:
           Deposit=10000
           Currency=USD
           Leverage=1:2000
-          Report=probe_report.xml
+          Report=probe_custom.xml
           ReplaceReport=1
           ShutdownTerminal=1
-          "@ -replace '(?m)^\s+','' | Set-Content D:\mt5\probe.ini -Encoding Unicode
-          $t = Start-Process D:\mt5\terminal64.exe -ArgumentList '/portable','/config:D:\mt5\probe.ini' -PassThru
-          $ok = $t.WaitForExit(240000)
-          "terminal exited: $ok"
-          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("out\tester-run.png")
-          if (-not $ok) { Stop-Process -Id $t.Id -Force }
-          Get-ChildItem D:\mt5 -Recurse -Include *.log | ForEach-Object { "==== $($_.FullName)"; Get-Content $_.FullName -Encoding Unicode -Tail 80 }
-          Get-ChildItem D:\mt5 -Recurse -Include probe_report* | Format-Table FullName, Length -AutoSize | Out-String -Width 300
-          Get-ChildItem D:\mt5\Bases -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 40 | Format-Table FullName -AutoSize | Out-String -Width 300
+          "@ 300
+          Get-ChildItem D:\mt5 -Recurse -Include probe_* | Format-Table FullName, Length -AutoSize | Out-String -Width 300
       - name: Publish probe output
         if: always()
         shell: bash
         run: |
-          mkdir -p out && cp -f /d/mt5/*.log out/ 2>/dev/null; find /d/mt5 -name '*.log' -newer /d/mt5/terminal64.exe -exec cp {} out/ \; 2>/dev/null; find /d/mt5 -name 'probe_report*' -exec cp {} out/ \; 2>/dev/null
+          mkdir -p out; find /d/mt5 -name 'probe_*' -exec cp {} out/ \; 2>/dev/null; cp -r /d/mt5/logs out/terminal-logs 2>/dev/null; cp -r /d/mt5/Tester/logs out/tester-logs 2>/dev/null
           cd out && git init -q && git checkout -q -b probe-out && git config user.name probe && git config user.email probe@users.noreply.github.com
           git add -A && git commit -q -m probe && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" probe-out
